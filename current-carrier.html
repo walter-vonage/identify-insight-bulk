@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Current Carrier Lookup - Vonage Identity Insights</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { background: #f8f9fa; }
+        .vonage-purple { color: #7B2D8B; }
+        .btn-vonage { background-color: #7B2D8B; border-color: #7B2D8B; color: #fff; }
+        .btn-vonage:hover { background-color: #5e2269; border-color: #5e2269; color: #fff; }
+        .card-header-vonage { background-color: #7B2D8B; color: #fff; }
+        .progress-bar { background-color: #7B2D8B; }
+        .job-card { border-left: 4px solid #7B2D8B; }
+        #credentialsSection textarea { font-family: monospace; font-size: 0.8rem; }
+    </style>
+</head>
+<body>
+    <div class="container py-4" style="max-width: 860px;">
+
+        <!-- Header -->
+        <div class="text-center mb-4">
+            <h2 class="vonage-purple"><i class="bi bi-telephone-forward"></i> Current Carrier Lookup</h2>
+            <p class="text-muted">Bulk lookup using Vonage Identity Insights API</p>
+        </div>
+
+        <!-- Credentials -->
+        <div class="card mb-4" id="credentialsSection">
+            <div class="card-header card-header-vonage">
+                <i class="bi bi-key"></i> Vonage Credentials
+            </div>
+            <div class="card-body">
+                <div class="mb-3">
+                    <label for="applicationId" class="form-label">Application ID</label>
+                    <input type="text" class="form-control" id="applicationId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+                </div>
+                <div class="mb-3">
+                    <label for="privateKey" class="form-label">Private Key</label>
+                    <textarea class="form-control" id="privateKey" rows="4" placeholder="Paste your private key here (-----BEGIN PRIVATE KEY-----)"></textarea>
+                </div>
+                <div class="mb-3">
+                    <label for="region" class="form-label">API Region</label>
+                    <select class="form-select" id="region">
+                        <option value="eu" selected>Europe (api-eu.vonage.com)</option>
+                        <option value="us">United States (api-us.vonage.com)</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <!-- Upload -->
+        <div class="card mb-4">
+            <div class="card-header card-header-vonage">
+                <i class="bi bi-upload"></i> Upload CSV
+            </div>
+            <div class="card-body">
+                <p class="mb-2">Upload a CSV file with phone numbers (E.164 format, no + sign). One number per row.</p>
+                <p class="mb-3">
+                    <a href="/carrier-lookup-template" class="btn btn-sm btn-outline-secondary">
+                        <i class="bi bi-download"></i> Download sample CSV template
+                    </a>
+                </p>
+                <div class="mb-3">
+                    <input type="file" class="form-control" id="csvFile" accept=".csv">
+                </div>
+                <button class="btn btn-vonage" id="btnSubmit" onclick="submitJob()">
+                    <i class="bi bi-play-circle"></i> Start Lookup
+                </button>
+            </div>
+        </div>
+
+        <!-- Active Jobs -->
+        <div class="card mb-4" id="jobsSection" style="display:none;">
+            <div class="card-header card-header-vonage">
+                <i class="bi bi-list-task"></i> Jobs
+            </div>
+            <div class="card-body" id="jobsList">
+            </div>
+        </div>
+
+        <!-- Alert area -->
+        <div id="alertArea"></div>
+
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        const POLL_INTERVAL = 3000; // 3 seconds
+        const STORAGE_KEY = 'carrier_lookup_jobs';
+
+        // ---- LocalStorage helpers ----
+        function getStoredJobs() {
+            try {
+                return JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
+            } catch { return []; }
+        }
+
+        function storeJob(jobId, total) {
+            const jobs = getStoredJobs();
+            if (!jobs.find(j => j.jobId === jobId)) {
+                jobs.push({ jobId, total, createdAt: new Date().toISOString() });
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(jobs));
+            }
+        }
+
+        function removeStoredJob(jobId) {
+            const jobs = getStoredJobs().filter(j => j.jobId !== jobId);
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(jobs));
+        }
+
+        // ---- UI helpers ----
+        function showAlert(message, type) {
+            document.getElementById('alertArea').innerHTML = `
+                <div class="alert alert-${type} alert-dismissible fade show" role="alert">
+                    ${message}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>`;
+        }
+
+        function renderJobs() {
+            const jobs = getStoredJobs();
+            const section = document.getElementById('jobsSection');
+            const list = document.getElementById('jobsList');
+
+            if (jobs.length === 0) {
+                section.style.display = 'none';
+                return;
+            }
+
+            section.style.display = 'block';
+            list.innerHTML = jobs.map(j => `
+                <div class="card mb-2 job-card" id="job-${j.jobId}">
+                    <div class="card-body p-3">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <strong class="small text-truncate" style="max-width:60%;" title="${j.jobId}">
+                                <i class="bi bi-hash"></i> ${j.jobId}
+                            </strong>
+                            <span class="badge bg-secondary" id="badge-${j.jobId}">pending</span>
+                        </div>
+                        <div class="progress mb-2" style="height: 20px;">
+                            <div class="progress-bar" id="progress-${j.jobId}" role="progressbar" style="width: 0%;" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">0%</div>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center">
+                            <small class="text-muted" id="info-${j.jobId}">0 / ${j.total} numbers</small>
+                            <div id="actions-${j.jobId}"></div>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function updateJobUI(jobId, data) {
+            const pct = data.total > 0 ? Math.round((data.progress / data.total) * 100) : 0;
+            const progressEl = document.getElementById(`progress-${jobId}`);
+            const badgeEl = document.getElementById(`badge-${jobId}`);
+            const infoEl = document.getElementById(`info-${jobId}`);
+            const actionsEl = document.getElementById(`actions-${jobId}`);
+
+            if (progressEl) {
+                progressEl.style.width = pct + '%';
+                progressEl.textContent = pct + '%';
+            }
+            if (infoEl) {
+                infoEl.textContent = `${data.progress} / ${data.total} numbers`;
+            }
+            if (badgeEl) {
+                if (data.status === 'completed') {
+                    badgeEl.className = 'badge bg-success';
+                    badgeEl.textContent = 'completed';
+                } else if (data.status === 'failed') {
+                    badgeEl.className = 'badge bg-danger';
+                    badgeEl.textContent = 'failed';
+                } else {
+                    badgeEl.className = 'badge bg-warning text-dark';
+                    badgeEl.textContent = 'processing';
+                }
+            }
+            if (actionsEl && data.status === 'completed' && data.csv_ready) {
+                actionsEl.innerHTML = `
+                    <a href="/carrier-lookup/${jobId}/download" class="btn btn-sm btn-success">
+                        <i class="bi bi-download"></i> Download CSV
+                    </a>
+                    <button class="btn btn-sm btn-outline-danger ms-1" onclick="dismissJob('${jobId}')">
+                        <i class="bi bi-x"></i>
+                    </button>`;
+            }
+        }
+
+        function dismissJob(jobId) {
+            removeStoredJob(jobId);
+            renderJobs();
+        }
+
+        // ---- Submit ----
+        async function submitJob() {
+            const applicationId = document.getElementById('applicationId').value.trim();
+            const privateKey = document.getElementById('privateKey').value.trim();
+            const region = document.getElementById('region').value;
+            const fileInput = document.getElementById('csvFile');
+
+            if (!applicationId) { showAlert('Please enter your Application ID.', 'warning'); return; }
+            if (!privateKey) { showAlert('Please paste your Private Key.', 'warning'); return; }
+            if (!fileInput.files.length) { showAlert('Please select a CSV file.', 'warning'); return; }
+
+            const formData = new FormData();
+            formData.append('applicationId', applicationId);
+            formData.append('privateKey', privateKey);
+            formData.append('region', region);
+            formData.append('csvFile', fileInput.files[0]);
+
+            document.getElementById('btnSubmit').disabled = true;
+            document.getElementById('btnSubmit').innerHTML = '<span class="spinner-border spinner-border-sm"></span> Submitting...';
+
+            try {
+                const resp = await fetch('/carrier-lookup', { method: 'POST', body: formData });
+                const data = await resp.json();
+
+                if (data.success) {
+                    storeJob(data.jobId, data.total);
+                    renderJobs();
+                    startPolling(data.jobId);
+                    showAlert(`Job started! Processing ${data.total} numbers.`, 'success');
+                    fileInput.value = '';
+                } else {
+                    showAlert(data.message || 'Failed to start job.', 'danger');
+                }
+            } catch (err) {
+                showAlert('Network error: ' + err.message, 'danger');
+            }
+
+            document.getElementById('btnSubmit').disabled = false;
+            document.getElementById('btnSubmit').innerHTML = '<i class="bi bi-play-circle"></i> Start Lookup';
+        }
+
+        // ---- Polling ----
+        const pollingIntervals = {};
+
+        function startPolling(jobId) {
+            if (pollingIntervals[jobId]) return;
+
+            pollingIntervals[jobId] = setInterval(async () => {
+                try {
+                    const resp = await fetch(`/carrier-lookup/${jobId}`);
+                    if (!resp.ok) {
+                        clearInterval(pollingIntervals[jobId]);
+                        delete pollingIntervals[jobId];
+                        return;
+                    }
+                    const data = await resp.json();
+                    updateJobUI(jobId, data);
+
+                    if (data.status === 'completed' || data.status === 'failed') {
+                        clearInterval(pollingIntervals[jobId]);
+                        delete pollingIntervals[jobId];
+
+                        if (data.status === 'completed') {
+                            removeStoredJob(jobId);
+                            // Keep it visible but remove from storage (done)
+                        }
+                    }
+                } catch {
+                    // Ignore transient errors
+                }
+            }, POLL_INTERVAL);
+        }
+
+        // ---- On page load: restore jobs ----
+        (function init() {
+            const jobs = getStoredJobs();
+            if (jobs.length > 0) {
+                renderJobs();
+                jobs.forEach(j => startPolling(j.jobId));
+            }
+        })();
+    </script>
+</body>
+</html>
