@@ -1,0 +1,15 @@
+{
+  "name": "identity-insight-bulk",
+  "version": "1.0.0",
+  "description": "Bulk Number Insight (current carrier lookup) app using the Vonage Identity Insights API",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@vonage/jwt": "^1.12.0",
+    "axios": "^1.7.9",
+    "express": "^4.21.2",
+    "multer": "^1.4.5-lts.1"
+  }
+}
